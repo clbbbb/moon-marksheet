@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "title": "MoonMarkSheet classroom example",
+  "questions": [
+    {"options": 4, "max_marks": 1},
+    {"options": 4, "max_marks": 1},
+    {"options": 4, "max_marks": 1},
+    {"options": 5, "max_marks": 2},
+    {"options": 4, "max_marks": 1},
+    {"options": 4, "max_marks": 1}
+  ]
+}
