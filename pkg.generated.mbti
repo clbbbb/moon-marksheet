@@ -1,0 +1,340 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moon-marksheet/marksheet"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn calibrate(Array[CalibrationCase], Array[DetectionPolicy]) -> Array[CalibrationPoint] raise MarkError
+
+pub fn corners_from_json(@json.Json) -> Array[Point] raise MarkError
+
+pub fn error_message(MarkError) -> String
+
+pub fn evaluate(Sheet, Array[Array[Int32]]) -> Evaluation raise MarkError
+
+pub fn grades_csv(Array[Grade]) -> String
+
+pub fn parse_json(String) -> @json.Json raise MarkError
+
+pub fn read_pgm(Bytes) -> GrayImage raise MarkError
+
+pub fn register(GrayImage, Template) -> Registration raise MarkError
+
+pub fn register_corners(GrayImage, Template, Array[Point]) -> Registration raise MarkError
+
+pub fn render_fixture(Template, Array[Ink], serial? : Int32?) -> GrayImage raise MarkError
+
+pub fn replay_journal(Scan, @json.Json) -> Sheet raise MarkError
+
+pub fn resume_sheet(GrayImage, Template, @json.Json) -> Sheet raise MarkError
+
+pub fn scan(GrayImage, Template, policy? : DetectionPolicy) -> Scan raise MarkError
+
+pub fn scan_corners(GrayImage, Template, Array[Point], policy? : DetectionPolicy) -> Scan raise MarkError
+
+pub fn simulate_capture(GrayImage, Int32, Int32, Array[Point], Int32, Int32, UInt32) -> GrayImage raise MarkError
+
+pub fn truth_from_json(@json.Json) -> Array[Array[Int32]] raise MarkError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror MarkError {
+  Invalid(String)
+  Unreadable(String)
+  RegistrationFailed(String)
+  ReviewRequired(String)
+}
+
+// Types and methods
+pub struct AnswerKey {
+  template : Template
+  items : ArrayView[KeyItem]
+  maximum : Int32
+}
+pub fn AnswerKey::batch_grades(Self, Batch) -> Array[Grade] raise MarkError
+pub fn AnswerKey::from_json(Template, @json.Json) -> Self raise MarkError
+pub fn AnswerKey::grade(Self, Sheet) -> Grade raise MarkError
+pub fn AnswerKey::json(Self) -> @json.Json
+pub fn AnswerKey::new(Template, Array[Array[Int32]], Array[Int32]) -> Self raise MarkError
+
+pub struct Batch {
+  template : Template
+  // private fields
+}
+pub fn Batch::add(Self, Sheet) -> Unit raise MarkError
+pub fn Batch::audit(Self) -> Array[QuestionAudit] raise MarkError
+pub fn Batch::audit_csv(Self) -> String raise MarkError
+pub fn Batch::audit_json(Self) -> @json.Json raise MarkError
+pub fn Batch::csv(Self, allow_pending? : Bool) -> String raise MarkError
+pub fn Batch::get(Self, String) -> Sheet?
+pub fn Batch::ids(Self) -> Array[String]
+pub fn Batch::new(Template) -> Self
+pub fn Batch::remove(Self, String) -> Bool
+pub fn Batch::summary(Self) -> BatchSummary
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BatchSummary {
+  sheets : Int32
+  answered : Int32
+  blank : Int32
+  invalid : Int32
+  pending : Int32
+  manually_reviewed : Int32
+}
+pub fn BatchSummary::json(Self) -> @json.Json
+
+pub struct BubbleReading {
+  option : Int32
+  state : MarkState
+  score : Double
+  dark_fraction : Double
+  paper : Double
+  ring : Double
+  crop : CropBox
+}
+pub fn BubbleReading::json(Self) -> @json.Json
+
+pub struct CalibrationCase {
+  scan : Scan
+  truths : ArrayView[ArrayView[Int32]]
+}
+pub fn CalibrationCase::new(Scan, Array[Array[Int32]]) -> Self raise MarkError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CalibrationCount {
+  total : Int32
+  deferred : Int32
+  automatic_errors : Int32
+  missed_marks : Int32
+  false_marks : Int32
+}
+
+pub struct CalibrationPoint {
+  policy : DetectionPolicy
+  counts : CalibrationCount
+}
+pub fn CalibrationPoint::json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CropBox {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+pub struct Decision {
+  action : ReviewAction
+  note : String
+}
+
+pub struct DetectionPolicy {
+  possible : Double
+  filled : Double
+  minimum_paper : Double
+  minimum_ring : Double
+}
+pub fn DetectionPolicy::from_json(@json.Json) -> Self raise MarkError
+pub fn DetectionPolicy::json(Self) -> @json.Json
+pub fn DetectionPolicy::new(Double, Double, Double, Double) -> Self raise MarkError
+pub fn DetectionPolicy::standard() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Evaluation {
+  questions : Int32
+  auto_questions : Int32
+  auto_errors : Int32
+  review_questions : Int32
+  reviewed_correct : Int32
+  reviewed_wrong : Int32
+  unresolved : Int32
+}
+pub fn Evaluation::combine(Self, Self) -> Self
+pub fn Evaluation::empty() -> Self
+pub fn Evaluation::json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Finding {
+  Accepted
+  Blank
+  Ambiguous
+  TooMany
+  PoorImage
+}
+pub fn Finding::needs_review(Self) -> Bool
+
+pub struct Grade {
+  sheet_id : String
+  points : Int32
+  maximum : Int32
+  results : ArrayView[ItemGrade]
+}
+pub fn Grade::json(Self) -> @json.Json
+
+pub struct GrayImage {
+  width : Int32
+  height : Int32
+  pixels : Bytes
+}
+pub fn GrayImage::crop(Self, Int32, Int32, Int32, Int32) -> Self raise MarkError
+pub fn GrayImage::from_rgba(Int32, Int32, Bytes) -> Self raise MarkError
+pub fn GrayImage::get(Self, Int32, Int32) -> Int32?
+pub fn GrayImage::new(Int32, Int32, Bytes) -> Self raise MarkError
+pub fn GrayImage::pgm(Self) -> Bytes
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Ink {
+  question : Int32
+  option : Int32
+  darkness : Int32
+  radius : Int32
+  dx : Int32
+  dy : Int32
+}
+pub fn Ink::solid(Int32, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ItemGrade {
+  question : Int32
+  kind : ResultKind
+  awarded : Int32
+  possible : Int32
+}
+
+pub struct KeyItem {
+  correct : ArrayView[Int32]
+  points : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MarkState {
+  Clear
+  Possible
+  Filled
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Outcome {
+  MissingReview
+  Responded(ArrayView[Int32])
+  NoResponse
+  InvalidResponse
+}
+pub fn Outcome::json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Question {
+  options : Int32
+  max_marks : Int32
+}
+
+pub struct QuestionAudit {
+  index : Int32
+  sheets : Int32
+  machine : Map[String, Int32]
+  final_states : Map[String, Int32]
+  manual : Int32
+  changed : Int32
+  option_counts : ArrayView[Int32]
+}
+pub fn QuestionAudit::json(Self) -> @json.Json
+
+pub struct QuestionReading {
+  index : Int32
+  finding : Finding
+  selected : ArrayView[Int32]
+  bubbles : ArrayView[BubbleReading]
+}
+pub fn QuestionReading::json(Self) -> @json.Json
+
+pub struct Registration {
+  corners : ArrayView[Point]
+  orientation : Int32
+  contrast : Double
+  manual : Bool
+  // private fields
+}
+pub fn Registration::json(Self) -> @json.Json
+pub fn Registration::rectify(Self, GrayImage) -> GrayImage raise MarkError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResultKind {
+  Correct
+  Incorrect
+  Unanswered
+  Disqualified
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReviewAction {
+  Choose(ArrayView[Int32])
+  MarkBlank
+  Reject
+}
+pub fn ReviewAction::from_json(@json.Json) -> Self raise MarkError
+pub fn ReviewAction::json(Self) -> @json.Json
+
+pub struct ReviewEvent {
+  revision : Int32
+  question : Int32
+  previous : Decision?
+  current : Decision?
+}
+pub fn ReviewEvent::json(Self) -> @json.Json
+
+pub struct Scan {
+  template : Template
+  policy : DetectionPolicy
+  registration : Registration
+  readings : ArrayView[QuestionReading]
+  image_width : Int32
+  image_height : Int32
+  image_fingerprint : UInt64
+  printed_serial : Int32?
+}
+pub fn Scan::crop(Self, GrayImage, Int32, Int32) -> GrayImage raise MarkError
+pub fn Scan::json(Self) -> @json.Json
+pub fn Scan::pending(Self) -> Array[Int32]
+
+pub struct Sheet {
+  id : String
+  scan : Scan
+  // private fields
+}
+pub fn Sheet::csv(Self, allow_pending? : Bool) -> String raise MarkError
+pub fn Sheet::decision(Self, Int32) -> Decision?
+pub fn Sheet::history(Self) -> Array[ReviewEvent]
+pub fn Sheet::journal(Self) -> @json.Json
+pub fn Sheet::json(Self) -> @json.Json raise MarkError
+pub fn Sheet::new(String, Scan) -> Self raise MarkError
+pub fn Sheet::outcome(Self, Int32) -> Outcome raise MarkError
+pub fn Sheet::pending(Self) -> Array[Int32]
+pub fn Sheet::reset(Self, Int32, Int32) -> Unit raise MarkError
+pub fn Sheet::review(Self, Int32, ReviewAction, String, Int32) -> Unit raise MarkError
+pub fn Sheet::revision(Self) -> Int32
+
+pub struct Template {
+  title : String
+  questions : ArrayView[Question]
+  signature : UInt32
+}
+pub fn Template::bubble(Self, Int32, Int32) -> Point raise MarkError
+pub fn Template::from_json(@json.Json) -> Self raise MarkError
+pub fn Template::json(Self) -> @json.Json
+pub fn Template::new(String, Array[Question]) -> Self raise MarkError
+pub fn Template::numbered_svg(Self, Int32) -> String raise MarkError
+pub fn Template::svg(Self) -> String
+pub fn Template::uniform(String, Int32, Int32, Int32) -> Self raise MarkError
+
+// Type aliases
+
+// Traits

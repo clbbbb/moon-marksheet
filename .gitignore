@@ -1,0 +1,5 @@
+/_build/
+/.mooncakes/
+/demo-output/
+*.pgm
+__pycache__/
