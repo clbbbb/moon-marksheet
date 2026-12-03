@@ -157,7 +157,7 @@ fn group_candidates(
 }
 
 ///|
-fn check_pilot(
+fn check_pilot_legacy(
   image : GrayImage,
   template : Template,
   transform : Projection,
@@ -184,10 +184,48 @@ fn check_pilot(
 }
 
 ///|
+fn check_pilot(
+  image : GrayImage,
+  template : Template,
+  transform : Projection,
+  legacy : Bool,
+) -> Double? {
+  if legacy {
+    return check_pilot_legacy(image, template, transform)
+  }
+  let mut lightest_mark = 1.0
+  let mut darkest_space = 0.0
+  for index in 0..<(CODE_BITS + 4) {
+    let x = pilot_x(index)
+    guard patch_mean(image, transform, point(x, PILOT_Y), 2) is Some(level) &&
+      patch_mean(image, transform, point(x, PILOT_Y - 9), 2) is Some(above) &&
+      patch_mean(image, transform, point(x, PILOT_Y + 9), 2) is Some(below) else {
+      return None
+    }
+    let paper = (above + below) / 2.0
+    if paper < 25.0 || (above - below).abs() > paper * 0.60 {
+      return None
+    }
+    let ink = clamp_unit((paper - level) / paper)
+    if pilot_bit(template, index) {
+      lightest_mark = @cmp.minimum(lightest_mark, ink)
+    } else {
+      darkest_space = @cmp.maximum(darkest_space, ink)
+    }
+  }
+  if lightest_mark >= 0.40 && darkest_space <= 0.28 {
+    Some((lightest_mark - darkest_space) * 255.0)
+  } else {
+    None
+  }
+}
+
+///|
 fn evaluate_quad(
   image : GrayImage,
   template : Template,
   corners : Array[Point],
+  legacy : Bool,
 ) -> Registration? {
   if !convex_quad(corners) ||
     quad_area(corners) <
@@ -198,7 +236,7 @@ fn evaluate_quad(
   for orientation in 0..<4 {
     let ordered = Array::makei(4, i => corners[(i + orientation) % 4])
     if projection(template_markers(), ordered) is Some(transform) &&
-      check_pilot(image, template, transform) is Some(contrast) {
+      check_pilot(image, template, transform, legacy) is Some(contrast) {
       if best is Some(previous) && previous.contrast > contrast {
         continue
       }
@@ -219,13 +257,23 @@ pub fn register(
   image : GrayImage,
   template : Template,
 ) -> Registration raise MarkError {
+  register_version(image, template, false)
+}
+
+///|
+fn register_version(
+  image : GrayImage,
+  template : Template,
+  legacy : Bool,
+) -> Registration raise MarkError {
   if image.width < 240 || image.height < 240 {
     raise RegistrationFailed("image needs at least 240 pixels on both axes")
   }
-  // ponytail: capture should place a registration square in each quadrant.
-  // Arbitrary in-frame rotation or a small off-center page needs a wider search.
+  let candidate_sets : Array[Array[Component]] = []
   for threshold in [95, 135, 165] {
-    let groups = group_candidates(image, marker_candidates(image, threshold))
+    let candidates = marker_candidates(image, threshold)
+    candidate_sets.push(candidates)
+    let groups = group_candidates(image, candidates)
     let mut best : Registration? = None
     for upper_left in groups[0] {
       for upper_right in groups[1] {
@@ -237,7 +285,7 @@ pub fn register(
               lower_right.center,
               lower_left.center,
             ]
-            if evaluate_quad(image, template, corners) is Some(result) {
+            if evaluate_quad(image, template, corners, legacy) is Some(result) {
               if best is Some(previous) && previous.contrast >= result.contrast {
                 continue
               }
@@ -251,9 +299,75 @@ pub fn register(
       return result
     }
   }
+  if !legacy {
+    let mut best : Registration? = None
+    for candidates in candidate_sets {
+      if search_corners(image, template, candidates) is Some(result) {
+        if best is None || result.contrast > best.unwrap().contrast {
+          best = Some(result)
+        }
+      }
+    }
+    if best is Some(result) {
+      return result
+    }
+  }
   raise RegistrationFailed(
     "four corner marks and matching template code were not found",
   )
+}
+
+///|
+fn search_corners(
+  image : GrayImage,
+  template : Template,
+  candidates : Array[Component],
+) -> Registration? {
+  candidates.sort_by((a, b) => {
+    let a_size = @cmp.minimum(a.width, a.height).to_double() * a.fill
+    let b_size = @cmp.minimum(b.width, b.height).to_double() * b.fill
+    b_size.compare(a_size)
+  })
+  let limit = @cmp.minimum(16, candidates.length())
+  let mut best : Registration? = None
+  for a in 0..<limit {
+    for b in (a + 1)..<limit {
+      for c in (b + 1)..<limit {
+        for d in (c + 1)..<limit {
+          let points = [
+            candidates[a].center,
+            candidates[b].center,
+            candidates[c].center,
+            candidates[d].center,
+          ]
+          // Fix one vertex and try the six cyclic orders. Convexity keeps only
+          // the clockwise boundary, and the printed code resolves orientation.
+          for
+            order in [
+              [1, 2, 3],
+              [1, 3, 2],
+              [2, 1, 3],
+              [2, 3, 1],
+              [3, 1, 2],
+              [3, 2, 1],
+            ] {
+            let corners = [
+              points[0],
+              points[order[0]],
+              points[order[1]],
+              points[order[2]],
+            ]
+            if evaluate_quad(image, template, corners, false) is Some(result) {
+              if best is None || result.contrast > best.unwrap().contrast {
+                best = Some(result)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  best
 }
 
 ///|
@@ -272,6 +386,16 @@ pub fn register_corners(
   template : Template,
   centers : Array[Point],
 ) -> Registration raise MarkError {
+  register_corners_version(image, template, centers, false)
+}
+
+///|
+fn register_corners_version(
+  image : GrayImage,
+  template : Template,
+  centers : Array[Point],
+  legacy : Bool,
+) -> Registration raise MarkError {
   if centers.length() != 4 || !convex_quad(centers) {
     raise RegistrationFailed(
       "corners must form a clockwise convex quadrilateral",
@@ -288,7 +412,7 @@ pub fn register_corners(
   guard projection(template_markers(), centers) is Some(transform) else {
     raise RegistrationFailed("corner centers do not define a stable transform")
   }
-  guard check_pilot(image, template, transform) is Some(contrast) else {
+  guard check_pilot(image, template, transform, legacy) is Some(contrast) else {
     raise RegistrationFailed(
       "manual corner centers do not match the printed layout code",
     )

@@ -93,6 +93,22 @@ def main():
     tradeoffs = json.loads(call("calibrate", TEMPLATE, calibration, policies))
     assert tradeoffs[0]["automatic_errors"] == 0 and tradeoffs[0]["deferred"] == 6
     assert tradeoffs[1]["missed_marks"] == 3 and tradeoffs[1]["deferred"] == 3
+    assert all(point["registration_failures"] == 0 for point in tradeoffs)
+    rejected = folder / "registration-failure.pgm"
+    rejected.write_bytes(b"P5\n240 240\n255\n" + bytes([255]) * (240 * 240))
+    failed_case = {"image": rejected.name, "truth": truth.name}
+    mixed_manifest = encode(folder / "calibration-mixed.json", {
+        "version": 1,
+        "cases": [{"image": entries[0]["image"], "truth": truth.name}, failed_case],
+    })
+    mixed = json.loads(call("calibrate", TEMPLATE, mixed_manifest, policies))
+    assert all(point["total"] == 6 and point["registration_failures"] == 1 for point in mixed)
+    rejected_manifest = encode(folder / "calibration-rejected.json", {
+        "version": 1, "cases": [failed_case],
+    })
+    all_rejected = json.loads(call("calibrate", TEMPLATE, rejected_manifest, policies))
+    assert all(point["total"] == 0 and point["registration_failure_rate"] == 1
+               and point["automatic_error_rate"] is None for point in all_rejected)
     encode(folder / "calibration-results.json", tradeoffs)
     print(json.dumps({"metrics": metrics, "summary": summary}, indent=2))
 

@@ -91,6 +91,7 @@ pub struct BubbleReading {
   state : MarkState
   score : Double
   dark_fraction : Double
+  edge_ink : Double
   paper : Double
   ring : Double
   crop : CropBox
@@ -300,6 +301,7 @@ pub struct Scan {
   image_height : Int32
   image_fingerprint : UInt64
   printed_serial : Int32?
+  // private fields
 }
 pub fn Scan::crop(Self, GrayImage, Int32, Int32) -> GrayImage raise MarkError
 pub fn Scan::json(Self) -> @json.Json

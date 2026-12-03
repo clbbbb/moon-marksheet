@@ -51,18 +51,13 @@ fn reclassify(
 ) -> QuestionReading {
   let options : Array[BubbleReading] = []
   for bubble in reading.bubbles {
-    let state = if bubble.score >= policy.filled {
-      Filled
-    } else if bubble.score >= policy.possible {
-      Possible
-    } else {
-      Clear
-    }
+    let state = mark_state(bubble.score, bubble.edge_ink, policy)
     options.push({
       option: bubble.option,
       state,
       score: bubble.score,
       dark_fraction: bubble.dark_fraction,
+      edge_ink: bubble.edge_ink,
       paper: bubble.paper,
       ring: bubble.ring,
       crop: bubble.crop,

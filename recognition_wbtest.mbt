@@ -138,3 +138,90 @@ test "evidence rejects a same-sized image that was not scanned" {
   }
   assert_true(rejected)
 }
+
+///|
+test "inner-edge ink is reviewed and old journals preserve legacy decisions" {
+  let template = Template::uniform("Offset ink", 1, 4, 1)
+  let image = render_fixture(template, [
+    { question: 0, option: 0, darkness: 250, radius: 4, dx: 7, dy: 0, },
+  ])
+  let modern = scan(image, template)
+  assert_eq(modern.readings[0].finding, Ambiguous)
+  assert_true(modern.readings[0].bubbles[0].score < modern.policy.possible)
+  let samples = CalibrationCase::new(modern, [[0]])
+  assert_eq(calibrate([samples], [modern.policy])[0].counts.deferred, 1)
+  let registration = register_version(image, template, true)
+  let legacy = scan_registered(
+    image,
+    template,
+    modern.policy,
+    registration,
+    true,
+  )
+  let journal = Sheet::new("offset", legacy).journal()
+  guard journal is Object(fields) else { abort("expected journal fields") }
+  fields.remove("recognition_version")
+  let restored = resume_sheet(image, template, journal)
+  assert_eq(restored.scan.readings[0].finding, Blank)
+  let modern_journal = Sheet::new("offset", modern).journal()
+  assert_eq(resume_sheet(image, template, modern_journal).scan.pending(), [0])
+}
+
+///|
+test "corner search finds a page located entirely in the left half" {
+  let (template, base) = test_sheet()
+  let offset = simulate_capture(
+    base,
+    1750,
+    1260,
+    [point(24, 25), point(863, 25), point(863, 1212), point(24, 1212)],
+    0,
+    0,
+    1U,
+  )
+  let result = scan(offset, template)
+  assert_eq(result.readings[0].selected.to_owned(), [1])
+  assert_eq(result.pending(), [1, 4])
+}
+
+///|
+test "pilot uses local contrast across a shadow edge" {
+  let (template, base) = test_sheet()
+  let pixels = FixedArray::makei(PAGE_WIDTH * PAGE_HEIGHT, i => {
+    let row = i / PAGE_WIDTH
+    if row >= 80 && row < 130 && i % PAGE_WIDTH >= 420 {
+      (base.pixels[i].to_int() * 42 / 255).to_byte()
+    } else {
+      base.pixels[i]
+    }
+  })
+  let shaded = GrayImage::new(
+    PAGE_WIDTH,
+    PAGE_HEIGHT,
+    Bytes::from_array(pixels[:]),
+  )
+  assert_eq(scan(shaded, template).readings[0].selected.to_owned(), [1])
+}
+
+///|
+test "isolated dirt on two background patches does not trigger poor image" {
+  let (template, base) = test_sheet()
+  let center = template.bubble(0, 1)
+  let pixels = FixedArray::makei(PAGE_WIDTH * PAGE_HEIGHT, i => {
+    let dx = (i % PAGE_WIDTH - center.x.to_int()).abs()
+    let dy = (i / PAGE_WIDTH - center.y.to_int()).abs()
+    if dx <= 1 && dy >= 12 && dy <= 14 {
+      b'\x05'
+    } else {
+      base.pixels[i]
+    }
+  })
+  let dirty = GrayImage::new(
+    PAGE_WIDTH,
+    PAGE_HEIGHT,
+    Bytes::from_array(pixels[:]),
+  )
+  let result = scan(dirty, template).readings[0]
+  assert_eq(result.finding, Accepted)
+  assert_eq(result.selected.to_owned(), [1])
+}

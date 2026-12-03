@@ -184,6 +184,7 @@ pub fn BubbleReading::json(self : BubbleReading) -> Json {
       ("state", Json::string(mark_text(self.state))),
       ("score", Json::number(self.score)),
       ("dark_fraction", Json::number(self.dark_fraction)),
+      ("edge_ink", Json::number(self.edge_ink)),
       ("paper", Json::number(self.paper)),
       ("ring", Json::number(self.ring)),
       ("crop", jcrop(self.crop)),
@@ -315,6 +316,7 @@ pub fn Sheet::journal(self : Sheet) -> Json {
       ("sheet_id", Json::string(self.id)),
       ("template", self.scan.template.json()),
       ("policy", self.scan.policy.json()),
+      ("recognition_version", jint(if self.scan.legacy { 1 } else { 2 })),
       (
         "image_fingerprint",
         Json::string(self.scan.image_fingerprint.to_string()),
@@ -337,13 +339,27 @@ pub fn Sheet::journal(self : Sheet) -> Json {
 }
 
 ///|
+fn journal_legacy(fields : Map[String, Json]) -> Bool raise MarkError {
+  match fields.get("recognition_version") {
+    None => true
+    Some(value) =>
+      match json_int(value, "recognition version") {
+        1 => true
+        2 => false
+        _ => raise Invalid("unsupported recognition version")
+      }
+  }
+}
+
+///|
 pub fn replay_journal(scan : Scan, journal : Json) -> Sheet raise MarkError {
   let fields = json_object(journal, "review journal")
   assert_version(fields)
   if required(fields, "image_fingerprint") !=
     Json::string(scan.image_fingerprint.to_string()) ||
     required(fields, "template") != scan.template.json() ||
-    required(fields, "policy") != scan.policy.json() {
+    required(fields, "policy") != scan.policy.json() ||
+    journal_legacy(fields) != scan.legacy {
     raise Invalid("journal image, template or recognition policy differs")
   }
   let sheet = Sheet::new(
@@ -413,11 +429,18 @@ pub fn resume_sheet(
     raise Invalid("journal image or template differs")
   }
   let policy = DetectionPolicy::from_json(required(fields, "policy"))
-  let captured = match fields.get("manual_corners") {
-    None | Some(Null) => scan(image, template, policy~)
+  let legacy = journal_legacy(fields)
+  let registration = match fields.get("manual_corners") {
+    None | Some(Null) => register_version(image, template, legacy)
     Some(corners) =>
-      scan_corners(image, template, corners_from_json(corners), policy~)
+      register_corners_version(
+        image,
+        template,
+        corners_from_json(corners),
+        legacy,
+      )
   }
+  let captured = scan_registered(image, template, policy, registration, legacy)
   replay_journal(captured, journal)
 }
 

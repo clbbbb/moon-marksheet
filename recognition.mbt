@@ -59,6 +59,7 @@ pub struct BubbleReading {
   state : MarkState
   score : Double
   dark_fraction : Double
+  edge_ink : Double
   paper : Double
   ring : Double
   crop : CropBox
@@ -82,6 +83,7 @@ pub struct Scan {
   image_height : Int32
   image_fingerprint : UInt64
   printed_serial : Int32?
+  priv legacy : Bool
 }
 
 ///|
@@ -123,12 +125,28 @@ fn bubble_crop(
 }
 
 ///|
+fn mark_state(
+  score : Double,
+  edge_ink : Double,
+  policy : DetectionPolicy,
+) -> MarkState {
+  if score >= policy.filled {
+    Filled
+  } else if score >= policy.possible || edge_ink >= 0.15 {
+    Possible
+  } else {
+    Clear
+  }
+}
+
+///|
 fn sample_bubble(
   image : GrayImage,
   transform : Projection,
   center : Point,
   option : Int32,
   policy : DetectionPolicy,
+  legacy : Bool,
 ) -> BubbleReading raise MarkError {
   let top = { x: center.x, y: center.y - 13.0, }
   let bottom = { x: center.x, y: center.y + 13.0, }
@@ -136,17 +154,40 @@ fn sample_bubble(
     patch_mean(image, transform, bottom, 1) is Some(lower) else {
     raise RegistrationFailed("bubble background lies outside the image")
   }
-  let paper = (upper + lower) / 2.0
+  let paper = if legacy {
+    (upper + lower) / 2.0
+  } else {
+    let samples = [upper, lower]
+    for dx in [-8.0, 8.0] {
+      for dy in [-13.0, 13.0] {
+        guard patch_mean(
+            image,
+            transform,
+            { x: center.x + dx, y: center.y + dy, },
+            1,
+          )
+          is Some(value) else {
+          raise RegistrationFailed("bubble background lies outside the image")
+        }
+        samples.push(value)
+      }
+    }
+    samples.sort()
+    (samples[2] + samples[3]) / 2.0
+  }
   let normalizer = @cmp.maximum(1.0, paper)
   let mut dark = 0.0
   let mut count = 0
   let mut strong = 0
   let mut ring = 0.0
   let mut ring_count = 0
+  let mut edge_dark = 0
+  let mut edge_count = 0
   for row in -10..<11 {
     for column in -10..<11 {
       let distance = row * row + column * column
-      if distance <= 36 || (distance >= 90 && distance <= 112) {
+      let inner_edge = !legacy && distance > 36 && distance <= 64
+      if distance <= 36 || inner_edge || (distance >= 90 && distance <= 112) {
         guard projected_gray(
             image,
             transform,
@@ -163,6 +204,11 @@ fn sample_bubble(
           if shade >= 0.24 {
             strong += 1
           }
+        } else if inner_edge {
+          edge_count += 1
+          if shade >= 0.24 {
+            edge_dark += 1
+          }
         } else {
           ring += shade
           ring_count += 1
@@ -173,18 +219,18 @@ fn sample_bubble(
   let dark_fraction = strong.to_double() / count.to_double()
   let shade = dark / count.to_double()
   let score = shade * 0.72 + dark_fraction * 0.28
-  let state = if score >= policy.filled {
-    Filled
-  } else if score >= policy.possible {
-    Possible
+  let edge_ink = if edge_count == 0 {
+    0.0
   } else {
-    Clear
+    edge_dark.to_double() / edge_count.to_double()
   }
+  let state = mark_state(score, edge_ink, policy)
   {
     option,
     state,
     score,
     dark_fraction,
+    edge_ink,
     paper,
     ring: ring / ring_count.to_double(),
     crop: bubble_crop(image, transform, center),
@@ -233,7 +279,7 @@ pub fn scan(
   policy~ : DetectionPolicy = DetectionPolicy::standard(),
 ) -> Scan raise MarkError {
   let registration = register(image, template)
-  scan_registered(image, template, policy, registration)
+  scan_registered(image, template, policy, registration, false)
 }
 
 ///|
@@ -244,7 +290,7 @@ pub fn scan_corners(
   policy~ : DetectionPolicy = DetectionPolicy::standard(),
 ) -> Scan raise MarkError {
   let registration = register_corners(image, template, centers)
-  scan_registered(image, template, policy, registration)
+  scan_registered(image, template, policy, registration, false)
 }
 
 ///|
@@ -253,6 +299,7 @@ fn scan_registered(
   template : Template,
   policy : DetectionPolicy,
   registration : Registration,
+  legacy : Bool,
 ) -> Scan raise MarkError {
   let readings : Array[QuestionReading] = []
   for index in 0..<template.questions.length() {
@@ -261,7 +308,14 @@ fn scan_registered(
     for option in 0..<question.options {
       let center = template.bubble_position(index, option)
       options.push(
-        sample_bubble(image, registration.transform, center, option, policy),
+        sample_bubble(
+          image,
+          registration.transform,
+          center,
+          option,
+          policy,
+          legacy,
+        ),
       )
     }
     readings.push(classify_question(index, options, question, policy))
@@ -275,6 +329,7 @@ fn scan_registered(
     image_height: image.height,
     image_fingerprint: image_fingerprint(image),
     printed_serial: read_serial(image, registration),
+    legacy,
   }
 }
 
