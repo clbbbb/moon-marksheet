@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>MoonMarkSheet · 填涂表复核</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">◉</span> MoonMarkSheet</div>
+    <span class="caption">本地填涂表识别</span>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>把纸上填涂，变成可复核的数据</h1>
+      <p>打印模板，导入拍照或扫描的表单，再确认识别存疑的选项。</p>
+    </section>
+    <section class="panel" aria-labelledby="template-title">
+      <h2 id="template-title">打印与导入</h2>
+      <form id="template-form" class="template">
+        <label class="title-field">模板标题 <input id="title" value="随堂练习" maxlength="80" required></label>
+        <label>题数 <input id="questions" type="number" min="1" max="60" value="12" required></label>
+        <label>每题选项 <input id="options" type="number" min="2" max="8" value="4" required></label>
+        <label>最多选几项 <input id="max-marks" type="number" min="1" max="8" value="1" required></label>
+        <button type="submit">更新模板</button>
+      </form>
+      <p class="small" id="active-template"></p>
+      <div class="actions">
+        <label class="serial">印刷编号（可选） <input id="serial" type="number" min="1" max="999999" placeholder="留空则不编号"></label>
+        <button id="print" class="secondary">下载 A4 模板</button>
+        <button id="demo" class="secondary">载入模拟样张</button>
+        <label class="file-button">导入照片或扫描件<input type="file" id="images" accept="image/jpeg,image/png,image/webp,.pgm" multiple></label>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="workbench" aria-label="复核工作台">
+      <aside class="panel" aria-labelledby="sheets-title">
+        <h2 id="sheets-title">表单</h2>
+        <ul id="sheets" class="sheet-list"></ul>
+        <button id="export-batch" class="secondary" disabled>导出批次 CSV</button>
+      </aside>
+      <section class="panel" aria-labelledby="review-title">
+        <div class="section-head">
+          <h2 id="review-title">复核</h2>
+          <label class="toggle"><input type="checkbox" id="show-all"> 显示所有题</label>
+        </div>
+        <p class="caption" id="summary">导入一张填涂表开始复核。</p>
+        <div id="queue" class="queue"></div>
+        <div id="evidence" hidden>
+          <h3 id="evidence-title"></h3>
+          <div id="options-grid" class="options-grid"></div>
+          <label class="note">复核备注<input id="note" maxlength="300" value="核对原图"></label>
+          <div class="actions">
+            <button id="confirm">确认所选</button>
+            <button id="blank" class="secondary">记为空白</button>
+            <button id="reject" class="secondary">记为无效</button>
+            <button id="reset" class="secondary">撤销本题人工决定</button>
+          </div>
+        </div>
+        <div id="journal-actions" class="actions journal" hidden>
+          <button id="save-review" class="secondary">下载复核记录</button>
+          <label class="file-button secondary">恢复复核记录<input type="file" id="load-review" accept="application/json,.json"></label>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
