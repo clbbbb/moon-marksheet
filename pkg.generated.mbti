@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moon-marksheet/marksheet"
+package "clbbbb/marksheet"
 
 import {
   "moonbitlang/core/debug",

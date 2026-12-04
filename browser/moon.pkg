@@ -1,5 +1,5 @@
 import {
-  "moon-marksheet/marksheet" @marks,
+  "clbbbb/marksheet" @marks,
 }
 
 supported_targets = "js"
