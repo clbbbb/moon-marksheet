@@ -83,7 +83,7 @@ pub struct Scan {
   image_height : Int32
   image_fingerprint : UInt64
   printed_serial : Int32?
-  priv legacy : Bool
+  priv recognition_version : Int32
 }
 
 ///|
@@ -279,7 +279,7 @@ pub fn scan(
   policy~ : DetectionPolicy = DetectionPolicy::standard(),
 ) -> Scan raise MarkError {
   let registration = register(image, template)
-  scan_registered(image, template, policy, registration, false)
+  scan_registered(image, template, policy, registration, 3)
 }
 
 ///|
@@ -290,7 +290,7 @@ pub fn scan_corners(
   policy~ : DetectionPolicy = DetectionPolicy::standard(),
 ) -> Scan raise MarkError {
   let registration = register_corners(image, template, centers)
-  scan_registered(image, template, policy, registration, false)
+  scan_registered(image, template, policy, registration, 3)
 }
 
 ///|
@@ -299,7 +299,7 @@ fn scan_registered(
   template : Template,
   policy : DetectionPolicy,
   registration : Registration,
-  legacy : Bool,
+  recognition_version : Int32,
 ) -> Scan raise MarkError {
   let readings : Array[QuestionReading] = []
   for index in 0..<template.questions.length() {
@@ -314,7 +314,7 @@ fn scan_registered(
           center,
           option,
           policy,
-          legacy,
+          recognition_version == 1,
         ),
       )
     }
@@ -329,7 +329,7 @@ fn scan_registered(
     image_height: image.height,
     image_fingerprint: image_fingerprint(image),
     printed_serial: read_serial(image, registration),
-    legacy,
+    recognition_version,
   }
 }
 

@@ -316,7 +316,7 @@ pub fn Sheet::journal(self : Sheet) -> Json {
       ("sheet_id", Json::string(self.id)),
       ("template", self.scan.template.json()),
       ("policy", self.scan.policy.json()),
-      ("recognition_version", jint(if self.scan.legacy { 1 } else { 2 })),
+      ("recognition_version", jint(self.scan.recognition_version)),
       (
         "image_fingerprint",
         Json::string(self.scan.image_fingerprint.to_string()),
@@ -339,13 +339,12 @@ pub fn Sheet::journal(self : Sheet) -> Json {
 }
 
 ///|
-fn journal_legacy(fields : Map[String, Json]) -> Bool raise MarkError {
+fn journal_version(fields : Map[String, Json]) -> Int32 raise MarkError {
   match fields.get("recognition_version") {
-    None => true
+    None => 1
     Some(value) =>
       match json_int(value, "recognition version") {
-        1 => true
-        2 => false
+        1 | 2 | 3 as version => version
         _ => raise Invalid("unsupported recognition version")
       }
   }
@@ -359,7 +358,7 @@ pub fn replay_journal(scan : Scan, journal : Json) -> Sheet raise MarkError {
     Json::string(scan.image_fingerprint.to_string()) ||
     required(fields, "template") != scan.template.json() ||
     required(fields, "policy") != scan.policy.json() ||
-    journal_legacy(fields) != scan.legacy {
+    journal_version(fields) != scan.recognition_version {
     raise Invalid("journal image, template or recognition policy differs")
   }
   let sheet = Sheet::new(
@@ -429,18 +428,18 @@ pub fn resume_sheet(
     raise Invalid("journal image or template differs")
   }
   let policy = DetectionPolicy::from_json(required(fields, "policy"))
-  let legacy = journal_legacy(fields)
+  let version = journal_version(fields)
   let registration = match fields.get("manual_corners") {
-    None | Some(Null) => register_version(image, template, legacy)
+    None | Some(Null) => register_version(image, template, version)
     Some(corners) =>
       register_corners_version(
         image,
         template,
         corners_from_json(corners),
-        legacy,
+        version == 1,
       )
   }
-  let captured = scan_registered(image, template, policy, registration, legacy)
+  let captured = scan_registered(image, template, policy, registration, version)
   replay_journal(captured, journal)
 }
 

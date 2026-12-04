@@ -236,3 +236,101 @@ pub fn sheet_restore(
     error => failure(error)
   }
 }
+
+///|
+#export_name("prepare_pgm")
+pub fn prepare_pgm(
+  bytes : Bytes,
+  done : (@marks.GrayImage, Int32, Int32, Bytes) -> Unit,
+) -> String {
+  try {
+    let image = @marks.read_pgm(bytes)
+    done(image, image.width, image.height, image.pixels)
+    success(Json::null())
+  } catch {
+    error => failure(error)
+  }
+}
+
+///|
+#export_name("prepare_rgba")
+pub fn prepare_rgba(
+  width : Int32,
+  height : Int32,
+  bytes : Bytes,
+  done : (@marks.GrayImage, Int32, Int32, Bytes) -> Unit,
+) -> String {
+  try {
+    let image = @marks.GrayImage::from_rgba(width, height, bytes)
+    done(image, image.width, image.height, image.pixels)
+    success(Json::null())
+  } catch {
+    error => failure(error)
+  }
+}
+
+///|
+#export_name("open_capture")
+pub fn open_capture(
+  image : @marks.GrayImage,
+  template : String,
+  id : String,
+  corners : String,
+  opened : (BrowserSheet) -> Unit,
+) -> String {
+  try {
+    if corners == "" {
+      opened(open_sheet(image, template, id))
+    } else {
+      let config = load_template(template)
+      let centers = @marks.corners_from_json(@marks.parse_json(corners))
+      let scan = @marks.scan_corners(image, config, centers)
+      opened({ image, sheet: @marks.Sheet::new(id, scan), })
+    }
+    success(Json::null())
+  } catch {
+    error => failure(error)
+  }
+}
+
+///|
+#export_name("sheet_pgm")
+pub fn sheet_pgm(handle : BrowserSheet) -> Bytes {
+  handle.image.pgm()
+}
+
+///|
+#export_name("restore_pgm")
+pub fn restore_pgm(
+  bytes : Bytes,
+  template : String,
+  journal : String,
+  opened : (BrowserSheet) -> Unit,
+) -> String {
+  try {
+    let image = @marks.read_pgm(bytes)
+    let sheet = @marks.resume_sheet(
+      image,
+      load_template(template),
+      @marks.parse_json(journal),
+    )
+    opened({ image, sheet, })
+    success(sheet.json())
+  } catch {
+    error => failure(error)
+  }
+}
+
+///|
+#export_name("sheet_grade")
+pub fn sheet_grade(handle : BrowserSheet, key : String) -> String {
+  try {
+    let answers = @marks.AnswerKey::from_json(
+      handle.sheet.scan.template,
+      @marks.parse_json(key),
+    )
+    success(answers.grade(handle.sheet).json())
+  } catch {
+    error => failure(error)
+  }
+}

@@ -95,3 +95,7 @@ button[aria-current=true] { color: white; background: var(--green); }
   .workbench { grid-template-columns: 1fr; }
   .top .caption { display: none; }
 }
+
+#corner-dialog { width: min(92vw, 760px); max-height: 95vh; }
+#corner-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+#corner-preview { display: block; max-width: 100%; max-height: 62vh; object-fit: contain; cursor: crosshair; }

@@ -16,7 +16,11 @@ let importing = false;
 
 function result(response) {
   const decoded = JSON.parse(response);
-  if (!decoded.ok) throw new Error(decoded.error);
+  if (!decoded.ok) {
+    const error = new Error(decoded.error);
+    error.category = decoded.category;
+    throw error;
+  }
   return decoded.value;
 }
 
@@ -76,27 +80,33 @@ function idFromName(name) {
 
 function store(id, handle) {
   if (sheets.size >= MAX_PAGES) throw new Error(`浏览器批次最多保留 ${MAX_PAGES} 张。`);
-  const fingerprint = engine.sheet_fingerprint(handle);
-  if (fingerprints.has(fingerprint)) throw new Error("这张图已经在批次里。");
-  const report = result(engine.sheet_json(handle));
-  const serial = report.scan.printed_serial;
-  if (serial !== null && [...sheets.values()].some((entry) => entry.report.scan.printed_serial === serial)) {
-    throw new Error(`编号为 ${serial} 的表单已经在批次里。`);
-  }
-  fingerprints.add(fingerprint);
-  sheets.set(id, { handle, fingerprint, report });
+  const entry = batchEntry(handle, sheets, fingerprints);
+  fingerprints.add(entry.fingerprint);
+  sheets.set(id, entry);
   activeId = id;
   activeQuestion = null;
   redraw();
 }
 
+function batchEntry(handle, pages, seen) {
+  const fingerprint = engine.sheet_fingerprint(handle);
+  if (seen.has(fingerprint)) throw new Error("这张图已经在批次里。");
+  const report = result(engine.sheet_json(handle));
+  const serial = report.scan.printed_serial;
+  if (serial !== null && [...pages.values()].some((entry) => entry.report.scan.printed_serial === serial)) {
+    throw new Error(`编号为 ${serial} 的表单已经在批次里。`);
+  }
+  return { handle, fingerprint, report };
+}
+
 async function readImage(file, template) {
   if (file.size > MAX_BYTES) throw new Error("文件超过 32 MiB。");
   const id = idFromName(file.name);
-  let handle;
+  let capture;
+  const prepared = (image, width, height, pixels) => { capture = { image, width, height, pixels }; };
   if (/\.pgm$/i.test(file.name)) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    result(engine.open_pgm(bytes, template, id, (opened) => { handle = opened; }));
+    result(engine.prepare_pgm(bytes, prepared));
   } else {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
       throw new Error("仅支持 JPEG、PNG、WebP 或 PGM。");
@@ -112,13 +122,95 @@ async function readImage(file, template) {
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const image = context.getImageData(0, 0, canvas.width, canvas.height);
       const bytes = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength);
-      result(engine.open_rgba(image.width, image.height, bytes, template, id,
-        (opened) => { handle = opened; }));
+      result(engine.prepare_rgba(image.width, image.height, bytes, prepared));
     } finally {
       bitmap.close();
     }
   }
-  return { id, handle };
+  let handle;
+  const open = (corners) => {
+    result(engine.open_capture(capture.image, template, id, corners, (opened) => { handle = opened; }));
+    return handle;
+  };
+  try {
+    return { id, handle: open("") };
+  } catch (error) {
+    if (error.category !== "registration") throw error;
+    const recovered = await pickCorners(capture, open, error.message);
+    return recovered ? { id, handle: recovered } : null;
+  }
+}
+
+function pickCorners(capture, open, reason) {
+  const dialog = byId("corner-dialog");
+  const canvas = byId("corner-preview");
+  const status = byId("corner-status");
+  const apply = byId("corner-apply");
+  const reset = byId("corner-reset");
+  const cancel = byId("corner-cancel");
+  const scale = Math.min(1, 900 / Math.max(capture.width, capture.height));
+  canvas.width = Math.max(1, Math.round(capture.width * scale));
+  canvas.height = Math.max(1, Math.round(capture.height * scale));
+  const ctx = canvas.getContext("2d");
+  const background = ctx.createImageData(canvas.width, canvas.height);
+  for (let y = 0; y < canvas.height; y += 1) {
+    for (let x = 0; x < canvas.width; x += 1) {
+      const gray = capture.pixels[Math.floor(y * capture.height / canvas.height) * capture.width +
+        Math.floor(x * capture.width / canvas.width)];
+      background.data.set([gray, gray, gray, 255], (y * canvas.width + x) * 4);
+    }
+  }
+  const corners = [];
+  const names = ["左上", "右上", "右下", "左下"];
+  const draw = () => {
+    ctx.putImageData(background, 0, 0);
+    ctx.font = "bold 17px sans-serif";
+    ctx.fillStyle = "#b0003a";
+    corners.forEach(({ x, y }, index) => {
+      const px = x * canvas.width / capture.width;
+      const py = y * canvas.height / capture.height;
+      ctx.beginPath();
+      ctx.arc(px, py, 4, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillText(String(index + 1), px + 6, py - 6);
+    });
+    apply.disabled = corners.length !== 4;
+    status.textContent = corners.length === 4
+      ? "四角已选齐，可以应用。"
+      : `${reason}。请按印刷模板方向选取${names[corners.length]}方块中心。`;
+  };
+  return new Promise((resolve) => {
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    let handle = null;
+    canvas.addEventListener("click", (event) => {
+      if (corners.length === 4) return;
+      const bounds = canvas.getBoundingClientRect();
+      corners.push({
+        x: (event.clientX - bounds.left) * capture.width / bounds.width,
+        y: (event.clientY - bounds.top) * capture.height / bounds.height,
+      });
+      draw();
+    }, options);
+    reset.addEventListener("click", () => { corners.length = 0; draw(); }, options);
+    cancel.addEventListener("click", () => dialog.close(), options);
+    apply.addEventListener("click", () => {
+      try {
+        handle = open(JSON.stringify(corners));
+        dialog.close();
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }, options);
+    dialog.addEventListener("close", () => {
+      events.abort();
+      canvas.width = 1;
+      canvas.height = 1;
+      resolve(handle);
+    }, options);
+    draw();
+    dialog.showModal();
+  });
 }
 
 function renderSheets() {
@@ -152,7 +244,10 @@ function renderSheets() {
     row.append(remove);
     list.append(row);
   }
-  byId("export-batch").disabled = !sheets.size || [...sheets.values()].some((page) => page.report.pending.length);
+  const incomplete = !sheets.size || [...sheets.values()].some((page) => page.report.pending.length);
+  byId("export-batch").disabled = incomplete;
+  byId("grade-key").disabled = incomplete;
+  byId("save-batch").disabled = !sheets.size;
 }
 
 function canvasFor(entry, index, option) {
@@ -274,7 +369,12 @@ byId("images").addEventListener("change", safe(async (event) => {
         break;
       }
       try {
-        const { id, handle } = await readImage(file, template);
+        const recovered = await readImage(file, template);
+        if (!recovered) {
+          failures.push(`${file.name}：已跳过手动定位。`);
+          continue;
+        }
+        const { id, handle } = recovered;
         if (config !== template) throw new Error("识别期间模板发生变化。");
         store(id, handle);
         accepted += 1;
@@ -328,5 +428,100 @@ byId("export-batch").addEventListener("click", safe(() => {
   }
   download("marksheet-batch.csv", "\uFEFF" + parts.join(""), "text/csv;charset=utf-8");
 }));
+// One local snapshot is stored atomically. Each PGM contains the exact
+// grayscale pixels used for recognition, including manually positioned pages.
+async function batchArchive(snapshot) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("moon-marksheet", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("snapshots");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction("snapshots", snapshot ? "readwrite" : "readonly");
+      const records = transaction.objectStore("snapshots");
+      const request = snapshot ? records.put(snapshot, "current") : records.get("current");
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+byId("save-batch").addEventListener("click", safe(async () => {
+  if (importing || !sheets.size) return;
+  if (!window.confirm("用当前批次替换本机存档？")) return;
+  const pages = [...sheets.values()].map(({ handle, report }) => ({
+    image: new Blob([engine.sheet_pgm(handle)]),
+    journal: report.journal,
+  }));
+  await batchArchive({ version: 1, template: config, pages });
+  say(`已保存 ${pages.length} 张表单和复核记录。`);
+}));
+
+byId("restore-batch").addEventListener("click", safe(async () => {
+  if (importing) return;
+  if (sheets.size) throw new Error("请先保存并移除当前批次，再恢复本机存档。");
+  importing = true;
+  try {
+    const stored = await batchArchive();
+    if (!stored) throw new Error("本机还没有批次存档。");
+    if (stored.version !== 1 || !Array.isArray(stored.pages) ||
+        !stored.pages.length || stored.pages.length > MAX_PAGES) {
+      throw new Error("批次存档格式无效。");
+    }
+    const pages = new Map();
+    const seen = new Set();
+    for (const { image, journal } of stored.pages) {
+      let handle;
+      const bytes = new Uint8Array(await image.arrayBuffer());
+      result(engine.restore_pgm(bytes, stored.template, JSON.stringify(journal),
+        (opened) => { handle = opened; }));
+      const entry = batchEntry(handle, pages, seen);
+      if (pages.has(journal.sheet_id)) throw new Error("存档中有重复的表单名称。");
+      seen.add(entry.fingerprint);
+      pages.set(journal.sheet_id, entry);
+    }
+    if (sheets.size) throw new Error("恢复期间当前批次发生变化。");
+    const template = JSON.parse(stored.template);
+    config = stored.template;
+    byId("title").value = template.title;
+    byId("questions").value = template.questions.length;
+    byId("options").value = template.questions[0].options;
+    byId("max-marks").value = template.questions[0].max_marks;
+    byId("active-template").textContent = `${template.title} · ${template.questions.length} 题`;
+    for (const [id, entry] of pages) {
+      sheets.set(id, entry);
+      fingerprints.add(entry.fingerprint);
+    }
+    activeId = sheets.keys().next().value;
+    activeQuestion = null;
+    redraw();
+    say(`已恢复 ${sheets.size} 张表单和复核记录。`);
+  } finally {
+    importing = false;
+  }
+}));
+
+byId("grade-key").addEventListener("change", safe(async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.size > 1_000_000) throw new Error("答案键文件过大。");
+  const key = await file.text();
+  const grades = [...sheets.keys()].sort().map((id) => result(engine.sheet_grade(sheets.get(id).handle, key)));
+  if (!grades.length) throw new Error("请先导入表单。");
+  const questions = grades[0].items.map(({ question }) => ({
+    question, correct: 0, incorrect: 0, unanswered: 0, invalid: 0,
+  }));
+  for (const grade of grades) {
+    for (const item of grade.items) questions[item.question][item.status] += 1;
+  }
+  download("marksheet-grades.json", JSON.stringify({ grades, questions }, null, 2), "application/json");
+  say(`已生成 ${grades.length} 张表单的成绩和逐题统计。`);
+}));
+
 templateFromForm();
 redraw();

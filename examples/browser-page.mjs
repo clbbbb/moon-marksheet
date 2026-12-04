@@ -128,8 +128,61 @@ try {
   assert.match(csv, /fixture,1,answered|"fixture",1,answered/);
   assert.equal(csv.trimEnd().split("\r\n").length, 13);
   assert.equal((csv.match(/,manual,/g) ?? []).length, 3);
+  // Archive the reviewed page, then reload the document and restore it.
+  await evaluate('window.confirm = () => true; document.querySelector("#save-batch").click()');
+  await waitFor(() => evaluate('document.querySelector("#status").textContent.includes("已保存")'), "batch archive");
+  await cdp("Page.reload");
+  await waitFor(() => evaluate('document.querySelector("#active-template")?.textContent.includes("12")'), "page reload");
+  await evaluate('document.querySelector("#restore-batch").click()');
+  await waitFor(() => evaluate('document.querySelector("#summary").textContent.includes("fixture · 12 题 · 0 题待复核")'), "batch restore");
+  await evaluate(`(() => {
+    const answers = Array.from({ length: 12 }, (_, index) => [index % 4]);
+    const keys = new DataTransfer();
+    keys.items.add(new File([JSON.stringify({ version: 1, answers, points: Array(12).fill(1) })], "key.json"));
+    const input = document.querySelector("#grade-key");
+    input.files = keys.files;
+    input.dispatchEvent(new Event("change"));
+  })()`);
+  const grades = JSON.parse(await waitFor(() => readFile(join(profile, "marksheet-grades.json"), "utf8"), "grade download"));
+  assert.equal(grades.grades[0].sheet_id, "fixture");
+  assert.equal(grades.grades[0].maximum, 12);
+  assert.equal(grades.grades[0].points, 10);
+  assert.equal(grades.questions[2].unanswered, 1);
+  // Erase one corner square so that automatic registration cannot recover it.
+  await evaluate(`(async () => {
+    const engine = await import("/engine.mjs");
+    const title = document.querySelector("#title").value;
+    const config = JSON.stringify(JSON.parse(engine.make_template(title, 12, 4, 1)).value);
+    let pgm;
+    engine.make_demo(config, bytes => { pgm = bytes; });
+    const start = pgm.indexOf(10, pgm.indexOf(10, pgm.indexOf(10) + 1) + 1) + 1;
+    for (let row = 33; row <= 68; row++) pgm.fill(255, start + row * 840 + 33, start + row * 840 + 69);
+    const files = new DataTransfer();
+    files.items.add(new File([pgm], "manual.pgm"));
+    const input = document.querySelector("#images");
+    input.files = files.files;
+    input.dispatchEvent(new Event("change"));
+  })()`);
+  await waitFor(() => evaluate('document.querySelector("#corner-dialog").open'), "manual corner dialog");
+  await evaluate(`(() => {
+    const preview = document.querySelector("#corner-preview");
+    const rect = preview.getBoundingClientRect();
+    for (const [x, y] of [[51, 51], [788, 51], [788, 1136], [51, 1136]]) {
+      preview.dispatchEvent(new MouseEvent("click", {
+        clientX: rect.left + x * rect.width / 840,
+        clientY: rect.top + y * rect.height / 1188,
+      }));
+    }
+    document.querySelector("#corner-apply").click();
+  })()`);
+  try {
+    await waitFor(() => evaluate('document.querySelector("#summary").textContent.startsWith("manual · 12 题")'), "manual recovery");
+  } catch (error) {
+    console.error(await evaluate(`["#summary", "#corner-status", "#status"].map(id => document.querySelector(id).textContent)`));
+    throw error;
+  }
   assert.deepEqual(failures, []);
-  console.log(`Browser PNG import, review and CSV passed. Screenshot: ${join(profile, "review.png")}`);
+  console.log(`Browser PNG import, review, CSV, batch restore, grading and manual recovery passed. Screenshot: ${join(profile, "review.png")}`);
 } finally {
   socket?.close();
   chrome.kill();

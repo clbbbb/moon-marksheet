@@ -25,3 +25,4 @@ jobs:
       - run: moon build --target js --deny-warn
       - run: node examples/browser-api.mjs
       - run: python -B examples/demo.py demo-output
+      - run: python -B examples/registration-experiment.py

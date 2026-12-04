@@ -34,13 +34,28 @@
         <button id="demo" class="secondary">载入模拟样张</button>
         <label class="file-button">导入照片或扫描件<input type="file" id="images" accept="image/jpeg,image/png,image/webp,.pgm" multiple></label>
       </div>
+      <div class="actions">
+        <button id="save-batch" class="secondary" disabled>保存批次到本机</button>
+        <button id="restore-batch" class="secondary">恢复本机批次</button>
+      </div>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
+    <dialog id="corner-dialog" aria-labelledby="corner-title">
+      <h2 id="corner-title">手动定位</h2>
+      <p id="corner-status" role="status"></p>
+      <canvas id="corner-preview" aria-label="待定位的原始图像"></canvas>
+      <div class="actions">
+        <button id="corner-reset" class="secondary">重新选择</button>
+        <button id="corner-apply" disabled>应用四角</button>
+        <button id="corner-cancel" class="secondary">跳过此照片</button>
+      </div>
+    </dialog>
     <section class="workbench" aria-label="复核工作台">
       <aside class="panel" aria-labelledby="sheets-title">
         <h2 id="sheets-title">表单</h2>
         <ul id="sheets" class="sheet-list"></ul>
         <button id="export-batch" class="secondary" disabled>导出批次 CSV</button>
+        <label class="file-button secondary">导入答案键并下载成绩<input id="grade-key" type="file" accept="application/json,.json" disabled></label>
       </aside>
       <section class="panel" aria-labelledby="review-title">
         <div class="section-head">

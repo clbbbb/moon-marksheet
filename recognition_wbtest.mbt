@@ -150,19 +150,22 @@ test "inner-edge ink is reviewed and old journals preserve legacy decisions" {
   assert_true(modern.readings[0].bubbles[0].score < modern.policy.possible)
   let samples = CalibrationCase::new(modern, [[0]])
   assert_eq(calibrate([samples], [modern.policy])[0].counts.deferred, 1)
-  let registration = register_version(image, template, true)
-  let legacy = scan_registered(
-    image,
-    template,
-    modern.policy,
-    registration,
-    true,
-  )
+  let registration = register_version(image, template, 1)
+  let legacy = scan_registered(image, template, modern.policy, registration, 1)
   let journal = Sheet::new("offset", legacy).journal()
   guard journal is Object(fields) else { abort("expected journal fields") }
   fields.remove("recognition_version")
   let restored = resume_sheet(image, template, journal)
   assert_eq(restored.scan.readings[0].finding, Blank)
+  let version_two = scan_registered(
+    image,
+    template,
+    modern.policy,
+    register_version(image, template, 2),
+    2,
+  )
+  let v2_journal = Sheet::new("offset", version_two).journal()
+  assert_eq(resume_sheet(image, template, v2_journal).scan.pending(), [0])
   let modern_journal = Sheet::new("offset", modern).journal()
   assert_eq(resume_sheet(image, template, modern_journal).scan.pending(), [0])
 }
@@ -224,4 +227,32 @@ test "isolated dirt on two background patches does not trigger poor image" {
   let result = scan(dirty, template).readings[0]
   assert_eq(result.finding, Accepted)
   assert_eq(result.selected.to_owned(), [1])
+}
+
+///|
+test "two matching pages require explicit corner selection" {
+  let (template, base) = test_sheet()
+  let width = PAGE_WIDTH * 2 + 20
+  let height = PAGE_HEIGHT
+  let pixels = FixedArray::makei(width * height, i => {
+    let column = i % width
+    if column < PAGE_WIDTH {
+      base.pixel(column, i / width).to_byte()
+    } else if column >= PAGE_WIDTH + 20 {
+      base.pixel(column - PAGE_WIDTH - 20, i / width).to_byte()
+    } else {
+      b'\xff'
+    }
+  })
+  let image = GrayImage::new(width, height, Bytes::from_array(pixels[:]))
+  let message = try {
+    ignore(scan(image, template))
+    ""
+  } catch {
+    RegistrationFailed(message) => message
+    error => raise error
+  }
+  assert_eq(message, "multiple plausible pages; select four corners manually")
+  let manual = scan_corners(image, template, template_markers())
+  assert_eq(manual.readings[0].selected.to_owned(), [1])
 }

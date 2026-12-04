@@ -257,15 +257,17 @@ pub fn register(
   image : GrayImage,
   template : Template,
 ) -> Registration raise MarkError {
-  register_version(image, template, false)
+  register_version(image, template, 3)
 }
 
 ///|
 fn register_version(
   image : GrayImage,
   template : Template,
-  legacy : Bool,
+  version : Int32,
 ) -> Registration raise MarkError {
+  let legacy = version == 1
+  let ranked : Array[(Registration, Double)] = []
   if image.width < 240 || image.height < 240 {
     raise RegistrationFailed("image needs at least 240 pixels on both axes")
   }
@@ -279,13 +281,15 @@ fn register_version(
       for upper_right in groups[1] {
         for lower_right in groups[2] {
           for lower_left in groups[3] {
-            let corners = [
-              upper_left.center,
-              upper_right.center,
-              lower_right.center,
-              lower_left.center,
-            ]
+            let markers = [upper_left, upper_right, lower_right, lower_left]
+            let corners = markers.map(marker => marker.center)
             if evaluate_quad(image, template, corners, legacy) is Some(result) {
+              if version == 3 {
+                if registration_score(image, result, markers) is Some(score) {
+                  ranked.push((result, score))
+                }
+                continue
+              }
               if best is Some(previous) && previous.contrast >= result.contrast {
                 continue
               }
@@ -299,10 +303,26 @@ fn register_version(
       return result
     }
   }
-  if !legacy {
+  if version == 3 {
+    let candidate_limit = if ranked.is_empty() { 16 } else { 10 }
+    for candidates in candidate_sets {
+      ignore(
+        search_corners(
+          image,
+          template,
+          candidates,
+          Some(ranked),
+          candidate_limit,
+        ),
+      )
+    }
+    if choose_registration(image, ranked) is Some(result) {
+      return result
+    }
+  } else if !legacy {
     let mut best : Registration? = None
     for candidates in candidate_sets {
-      if search_corners(image, template, candidates) is Some(result) {
+      if search_corners(image, template, candidates, None, 16) is Some(result) {
         if best is None || result.contrast > best.unwrap().contrast {
           best = Some(result)
         }
@@ -322,23 +342,25 @@ fn search_corners(
   image : GrayImage,
   template : Template,
   candidates : Array[Component],
+  ranked : Array[(Registration, Double)]?,
+  candidate_limit : Int32,
 ) -> Registration? {
   candidates.sort_by((a, b) => {
     let a_size = @cmp.minimum(a.width, a.height).to_double() * a.fill
     let b_size = @cmp.minimum(b.width, b.height).to_double() * b.fill
     b_size.compare(a_size)
   })
-  let limit = @cmp.minimum(16, candidates.length())
+  let limit = @cmp.minimum(candidate_limit, candidates.length())
   let mut best : Registration? = None
   for a in 0..<limit {
     for b in (a + 1)..<limit {
       for c in (b + 1)..<limit {
         for d in (c + 1)..<limit {
-          let points = [
-            candidates[a].center,
-            candidates[b].center,
-            candidates[c].center,
-            candidates[d].center,
+          let components = [
+            candidates[a],
+            candidates[b],
+            candidates[c],
+            candidates[d],
           ]
           // Fix one vertex and try the six cyclic orders. Convexity keeps only
           // the clockwise boundary, and the printed code resolves orientation.
@@ -351,13 +373,20 @@ fn search_corners(
               [3, 1, 2],
               [3, 2, 1],
             ] {
-            let corners = [
-              points[0],
-              points[order[0]],
-              points[order[1]],
-              points[order[2]],
+            let markers = [
+              components[0],
+              components[order[0]],
+              components[order[1]],
+              components[order[2]],
             ]
+            let corners = markers.map(marker => marker.center)
             if evaluate_quad(image, template, corners, false) is Some(result) {
+              if ranked is Some(results) {
+                if registration_score(image, result, markers) is Some(score) {
+                  results.push((result, score))
+                }
+                continue
+              }
               if best is None || result.contrast > best.unwrap().contrast {
                 best = Some(result)
               }
@@ -368,6 +397,76 @@ fn search_corners(
     }
   }
   best
+}
+
+///|
+fn registration_score(
+  image : GrayImage,
+  result : Registration,
+  markers : Array[Component],
+) -> Double? {
+  let step = @cmp.maximum(
+    1,
+    (@cmp.maximum(image.width, image.height) + 1299) / 1300,
+  ).to_double()
+  let mut fit = 0.0
+  let half = MARKER_HALF.to_double()
+  let expected = template_markers()
+  for i in 0..<4 {
+    let marker = markers[(i + result.orientation) % 4]
+    let center = expected[i]
+    let mut min_x = marker.center.x
+    let mut max_x = min_x
+    let mut min_y = marker.center.y
+    let mut max_y = min_y
+    for dx in [-half, half] {
+      for dy in [-half, half] {
+        guard result.transform.map(center.x + dx, center.y + dy) is Some(p) else {
+          return None
+        }
+        min_x = @cmp.minimum(min_x, p.x)
+        max_x = @cmp.maximum(max_x, p.x)
+        min_y = @cmp.minimum(min_y, p.y)
+        max_y = @cmp.maximum(max_y, p.y)
+      }
+    }
+    let width = marker.width.to_double() * step
+    let height = marker.height.to_double() * step
+    let dx = (width - (max_x - min_x)).abs() / width
+    let dy = (height - (max_y - min_y)).abs() / height
+    if dx > 0.65 || dy > 0.65 {
+      return None
+    }
+    fit += dx + dy
+  }
+  Some(result.contrast - fit * 10.0)
+}
+
+///|
+fn choose_registration(
+  image : GrayImage,
+  candidates : Array[(Registration, Double)],
+) -> Registration? raise MarkError {
+  if candidates.is_empty() {
+    return None
+  }
+  candidates.sort_by((a, b) => b.1.compare(a.1))
+  let (best, score) = candidates[0]
+  let tolerance = @cmp.minimum(image.width, image.height).to_double() * 0.015
+  for (other, other_score) in candidates {
+    if score - other_score > 8.0 {
+      break
+    }
+    for i in 0..<4 {
+      if Point::distance_squared(best.corners[i], other.corners[i]) >
+        tolerance * tolerance {
+        raise RegistrationFailed(
+          "multiple plausible pages; select four corners manually",
+        )
+      }
+    }
+  }
+  Some(best)
 }
 
 ///|

@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as engine from "../_build/js/debug/build/browser/browser.js";
 
 function value(payload) {
@@ -63,4 +68,33 @@ assert.deepEqual(reloaded.journal, final.journal);
 assert.deepEqual(reloaded.answers, final.answers);
 assert.deepEqual(value(engine.sheet_reset(restored, 0, 2)).pending, [0]);
 assert.deepEqual(value(engine.sheet_json(first)).pending, []);
-console.log("Browser binding: RGBA and PGM agree; review, export, restore and reset passed.");
+const key = JSON.stringify({
+  version: 1,
+  answers: Array.from({ length: 8 }, (_, index) => [index % 4]),
+  points: Array(8).fill(1),
+});
+const grade = value(engine.sheet_grade(first, key));
+const scratch = mkdtempSync(join(tmpdir(), "marksheet-grade-"));
+try {
+  writeFileSync(join(scratch, "fixture.pgm"), engine.sheet_pgm(first));
+  writeFileSync(join(scratch, "review.json"), JSON.stringify(final.journal));
+  writeFileSync(join(scratch, "template.json"), template);
+  writeFileSync(join(scratch, "key.json"), key);
+  writeFileSync(join(scratch, "manifest.json"), JSON.stringify({
+    version: 1, sheets: [{ id: "fixture", image: "fixture.pgm", journal: "review.json" }],
+  }));
+  const cli = fileURLToPath(new URL("../_build/js/debug/build/cmd/main/main.js", import.meta.url));
+  const cliGrades = JSON.parse(execFileSync(process.execPath, [
+    cli, "grade", join(scratch, "template.json"), join(scratch, "manifest.json"),
+    join(scratch, "key.json"), "json",
+  ], { encoding: "utf8" }));
+  assert.deepEqual(cliGrades, [grade]);
+  let recovered;
+  const reopened = value(engine.restore_pgm(engine.sheet_pgm(first), template,
+    JSON.stringify(final.journal), (handle) => { recovered = handle; }));
+  assert.deepEqual(reopened, final);
+  assert.deepEqual(value(engine.sheet_grade(recovered, key)), grade);
+} finally {
+  rmSync(scratch, { recursive: true });
+}
+console.log("Browser binding: import, archive restore, and CLI grading parity passed.");
