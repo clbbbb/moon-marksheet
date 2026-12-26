@@ -78,6 +78,12 @@ def main():
             row = pixels[y * width:(y + 1) * width]
             dual.extend(row + bytes([255]) * 20 + row)
         cases["two_matching_pages"] = write_pgm(folder / "dual.pgm", 2 * width + 20, height, dual)
+        # Deterministic camera-like darkening with bounded sensor noise.
+        import random
+        rng = random.Random(20261226)
+        noisy = bytearray(max(0, min(255, int(p * (0.75 + 0.22 * (i % width) / width))
+                                    + rng.randint(-6, 6))) for i, p in enumerate(pixels))
+        cases["uneven_exposure"] = write_pgm(folder / "exposure.pgm", width, height, noisy)
 
         results = {}
         for name, image in cases.items():
