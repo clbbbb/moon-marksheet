@@ -10,7 +10,7 @@ moon add clbbbb/marksheet
 
 ## 浏览器上手
 
-需要 MoonBit 1.0.0-rc1 或更新版本，以及 Node.js 22 或更新版本。
+复现时建议使用 moonc 1.0.0-rc3（可用 `moon version --all` 核对），以及 Node.js 22 或更新版本。
 
 ```sh
 moon build --target js --deny-warn
